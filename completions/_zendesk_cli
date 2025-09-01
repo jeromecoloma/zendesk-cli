@@ -1,0 +1,57 @@
+#compdef zendesk-cli
+
+# Zsh completion for Zendesk CLI Helper
+# Save this file as: ~/.zsh/completions/_zendesk_cli
+# Or in any directory in your $fpath
+
+_zendesk_cli() {
+    local context state state_descr line
+    typeset -A opt_args
+
+    # Define the main commands
+    local -a commands
+    commands=(
+        'init:Initialize Zendesk CLI configuration'
+        'search:Search tickets with Zendesk query syntax'
+        'list-users:List all users in the Zendesk instance'
+        'list-tickets:List all tickets in the Zendesk instance'
+        'user-info:Get detailed information about a specific user'
+        'ticket-info:Get detailed information about a specific ticket'
+        'help:Show help information'
+    )
+
+    _arguments -C \
+        '(-h --help)'{-h,--help}'[Show help information]' \
+        '(-v --version)'{-v,--version}'[Show version information]' \
+        '--update[Update zendesk-cli to latest version]' \
+        '1: :->command' \
+        '*: :->args' && return 0
+
+    case $state in
+        command)
+            _describe 'zendesk-cli commands' commands
+            ;;
+        args)
+            case $words[2] in
+                search)
+                    _arguments -S \
+                        '1:query:'
+                    ;;
+                user-info)
+                    _arguments -S \
+                        '1:user_id:'
+                    ;;
+                ticket-info)
+                    _arguments -S \
+                        '1:ticket_id:'
+                    ;;
+                init|list-users|list-tickets|help)
+                    # These commands don't take additional arguments
+                    ;;
+            esac
+            ;;
+    esac
+}
+
+# Register the completion function
+_zendesk_cli "$@"

@@ -1,0 +1,43 @@
+_assets/
+_scripts/
+
+# Configuration files (personal)
+.zendeskrc
+.env
+.env.*
+
+# Linux
+*~
+
+# IDE
+.vscode/
+.idea/
+.tags
+
+# Logs
+*.log
+
+# Temporary files
+*.tmp
+*.bak
+
+* of *.*
+*-[2][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]
+*-[2][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9].*
+*-[2][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]-[0-9].*
+*-[2][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]-[0-9][0-9].*
+*-[2][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]-[a-z]*
+
+## ----------------
+## OS System Files
+## ----------------
+._*
+.VolumeIcon.icns
+.fseventsd
+ehthumbs.db
+# Icon?
+Thumbs.db
+.DS_Store
+.com.apple.timemachine.supported
+
+

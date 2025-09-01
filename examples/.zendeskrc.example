@@ -1,0 +1,69 @@
+# Zendesk CLI Helper Configuration Example
+# Copy this file to ~/.zendeskrc and update with your settings
+
+# =============================================================================
+# REQUIRED SETTINGS
+# =============================================================================
+
+# Your Zendesk subdomain (required)
+# This is the part before .zendesk.com in your Zendesk URL
+# Example: if your Zendesk URL is https://mycompany.zendesk.com, use "mycompany"
+ZENDESK_SUBDOMAIN="your_zendesk_subdomain"
+
+# Your Zendesk email address (required)
+# This should be the email address associated with your Zendesk account
+ZENDESK_EMAIL="your_email@example.com"
+
+# Your Zendesk API Token (required)
+# Get this from: Admin -> Channels -> API -> Token Access
+ZENDESK_API_TOKEN="your_zendesk_api_token_here"
+
+# =============================================================================
+# OPTIONAL SETTINGS
+# =============================================================================
+
+# Output format: "pretty" (default) or "raw"
+# - pretty: Formatted JSON output using jq or python3
+# - raw: Raw JSON response from Zendesk API
+ZENDESK_FORMAT="pretty"
+
+# Debug mode: "0" (default) or "1"
+# Shows which config file was loaded and other debug information
+ZENDESK_DEBUG="0"
+
+# =============================================================================
+# CONFIGURATION NOTES
+# =============================================================================
+
+# This file supports both export statements and plain variable assignments:
+# export ZENDESK_SUBDOMAIN="subdomain"  # Works
+# ZENDESK_SUBDOMAIN="subdomain"         # Also works
+
+# The script automatically detects the format and loads accordingly.
+
+# Config file search order (first found wins):
+# 1. ./.zendeskrc (project-specific)
+# 2. ~/.zendeskrc (user home)
+# 3. ~/.config/zendesk-cli/.zendeskrc (XDG config dir)
+
+# =============================================================================
+# GETTING STARTED
+# =============================================================================
+
+# 1. Get your Zendesk subdomain:
+#    Look at your Zendesk URL: https://[SUBDOMAIN].zendesk.com
+#    Use the SUBDOMAIN part (without .zendesk.com)
+
+# 2. Get your API token:
+#    - Visit: https://[YOUR_SUBDOMAIN].zendesk.com/admin/apps-integrations/apis/api-tokens
+#    - Click "Add API token"
+#    - Copy the API token displayed
+
+# 3. Set up this config file:
+#    - Copy this file to ~/.zendeskrc
+#    - Replace the placeholder values with your actual credentials
+#    - Save the file
+
+# 4. Test your configuration:
+#    zendesk-cli list-tickets
+#    zendesk-cli search "status:open"

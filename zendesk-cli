@@ -1,0 +1,409 @@
+#!/usr/bin/env bash
+# Zendesk CLI helper
+# - Reads config from .zendeskrc
+# - Supports API token auth, default settings, pretty output
+# - Commands: search | list-users | list-tickets | user-info | ticket-info
+set -euo pipefail
+
+ZENDESK_VERSION="1.0.0"
+ZENDESK_REPO_USER="jeromecoloma"
+
+CONFIG_LOADED_FROM=""
+
+_try_source() {
+  local f="$1"
+  [ -f "$f" ] || return 1
+  if grep -q '^\s*export\s' "$f"; then
+    # shellcheck disable=SC1090
+    . "$f"
+  else
+    set -a
+    # shellcheck disable=SC1090
+    . "$f"
+    set +a
+  fi
+  CONFIG_LOADED_FROM="$f"
+}
+
+load_config() {
+  local tried=()
+  for f in \
+    "./.zendeskrc" "$HOME/.zendeskrc" "$HOME/.config/zendesk-cli/.zendeskrc"
+  do
+    if _try_source "$f"; then
+      break
+    else
+      tried+=("$f")
+    fi
+  done
+
+  if [[ -n "${ZENDESK_API_TOKEN:-}" ]]; then
+    export ZENDESK_USER="${ZENDESK_EMAIL:-}"
+    export ZENDESK_PASS="${ZENDESK_API_TOKEN}"
+  fi
+
+  if [[ -z "${ZENDESK_USER:-}" && -z "${ZENDESK_API_TOKEN:-}" && "${ZENDESK_DEBUG:-}" == "1" ]]; then
+    printf "No config loaded. Looked in:\n- %s\n" "${tried[@]}" >&2
+  fi
+}
+
+# ---------- utils ----------
+# Color codes for styling
+RED='\033[0;31m'
+YELLOW='\033[1;33m'
+GREEN='\033[0;32m'
+BLUE='\033[0;34m'
+BOLD='\033[1m'
+RESET='\033[0m'
+
+die(){ printf "${RED}❌ %s${RESET}\n" "$*" >&2; exit 1; }
+iso_now_utc(){ date -u +"%Y-%m-%dT%H:%M:%SZ"; }
+
+# Only enforce creds where needed
+require_vars(){
+  local errors=()
+  
+  if [[ -z "${ZENDESK_SUBDOMAIN:-}" ]]; then
+    errors+=("ZENDESK_SUBDOMAIN: Set your Zendesk subdomain in .zendeskrc")
+  fi
+  
+  if [[ -z "${ZENDESK_EMAIL:-}" ]]; then
+    errors+=("ZENDESK_EMAIL: Set ZENDESK_EMAIL in .zendeskrc")
+  fi
+  
+  if [[ -z "${ZENDESK_API_TOKEN:-}" ]]; then
+    errors+=("ZENDESK_API_TOKEN: Set ZENDESK_API_TOKEN in .zendeskrc")
+  fi
+  
+  if [[ ${#errors[@]} -gt 0 ]]; then
+    printf "\n${RED}${BOLD}❌ Configuration Error${RESET}\n\n" >&2
+    printf "${RED}Missing required configuration variables:${RESET}\n" >&2
+    for error in "${errors[@]}"; do
+      printf "  ${RED}•${RESET} %s\n" "$error" >&2
+    done
+    printf "\n${BLUE}💡 Create a .zendeskrc file with:${RESET}\n" >&2
+    printf "   ${GREEN}ZENDESK_SUBDOMAIN=your_subdomain${RESET}\n" >&2
+    printf "   ${GREEN}ZENDESK_EMAIL=your_email@example.com${RESET}\n" >&2
+    printf "   ${GREEN}ZENDESK_API_TOKEN=your_api_token${RESET}\n\n" >&2
+    exit 1
+  fi
+}
+
+json_escape(){ sed -e 's/\\/\\\\/g' -e 's/"/\\"/g' <<<"$1"; }
+
+# Output formatting: pretty|raw (default pretty)
+ZENDESK_FORMAT="${ZENDESK_FORMAT:-pretty}"
+print_json() {
+  local body="$1"
+  if [[ "$ZENDESK_FORMAT" == "raw" ]]; then
+    printf '%s\n' "$body"
+  elif command -v jq >/dev/null 2>&1; then
+    printf '%s\n' "$body" | jq .
+  elif command -v python3 >/dev/null 2>&1; then
+    printf '%s\n' "$body" | python3 -m json.tool 2>/dev/null || printf '%s\n' "$body"
+  else
+    printf '%s\n' "$body"
+  fi
+}
+
+# ---------- core zendesk functions ----------
+search_tickets() {
+  load_config; require_vars
+  local query="${1:-}"
+  [[ -n "$query" ]] || { echo "Usage: $(basename "$0") search <query>" >&2; return 2; }
+  
+  local api_url="https://${ZENDESK_SUBDOMAIN}.zendesk.com/api/v2/search.json?query=$(printf %s "$query" | sed 's/ /%20/g')"
+  local resp
+  resp=$(curl -sS -u "${ZENDESK_EMAIL}/token:${ZENDESK_API_TOKEN}" \
+           -H "Content-Type: application/json" \
+           -X GET "$api_url")
+  print_json "$resp"
+}
+
+list_users() {
+  load_config; require_vars
+  local api_url="https://${ZENDESK_SUBDOMAIN}.zendesk.com/api/v2/users.json"
+  local resp
+  resp=$(curl -sS -u "${ZENDESK_EMAIL}/token:${ZENDESK_API_TOKEN}" \
+           -H "Content-Type: application/json" \
+           -X GET "$api_url")
+  print_json "$resp"
+}
+
+list_tickets() {
+  load_config; require_vars
+  local api_url="https://${ZENDESK_SUBDOMAIN}.zendesk.com/api/v2/tickets.json"
+  local resp
+  resp=$(curl -sS -u "${ZENDESK_EMAIL}/token:${ZENDESK_API_TOKEN}" \
+           -H "Content-Type: application/json" \
+           -X GET "$api_url")
+  print_json "$resp"
+}
+
+user_info() {
+  load_config; require_vars
+  local user_id="${1:-}"
+  [[ -n "$user_id" ]] || { echo "Usage: $(basename "$0") user-info <user_id>" >&2; return 2; }
+  
+  local api_url="https://${ZENDESK_SUBDOMAIN}.zendesk.com/api/v2/users/${user_id}.json"
+  local resp
+  resp=$(curl -sS -u "${ZENDESK_EMAIL}/token:${ZENDESK_API_TOKEN}" \
+           -H "Content-Type: application/json" \
+           -X GET "$api_url")
+  print_json "$resp"
+}
+
+ticket_info() {
+  load_config; require_vars
+  local ticket_id="${1:-}"
+  [[ -n "$ticket_id" ]] || { echo "Usage: $(basename "$0") ticket-info <ticket_id>" >&2; return 2; }
+  
+  local api_url="https://${ZENDESK_SUBDOMAIN}.zendesk.com/api/v2/tickets/${ticket_id}.json"
+  local resp
+  resp=$(curl -sS -u "${ZENDESK_EMAIL}/token:${ZENDESK_API_TOKEN}" \
+           -H "Content-Type: application/json" \
+           -X GET "$api_url")
+  print_json "$resp"
+}
+
+# ---------- init ----------
+init_config() {
+  local config_file="./.zendeskrc"
+  
+  printf "\n${BLUE}${BOLD}⚡ Zendesk CLI Initialization${RESET}\n\n" >&2
+  
+  if [[ -f "$config_file" ]]; then
+    printf "${YELLOW}⚠️  Configuration file already exists: ${config_file}${RESET}\n" >&2
+    printf "Do you want to overwrite it? (y/N): " >&2
+    read -r response
+    if [[ ! "$response" =~ ^[Yy]$ ]]; then
+      printf "${YELLOW}❌ Initialization cancelled${RESET}\n\n" >&2
+      return 0
+    fi
+  fi
+  
+  printf "This will create a ${GREEN}.zendeskrc${RESET} file in the current directory.\n" >&2
+  printf "You'll need your Zendesk subdomain, email, and API token.\n\n" >&2
+  printf "${BLUE}💡 To get your API token:${RESET}\n" >&2
+  printf "   1. Visit: https://[YOUR_SUBDOMAIN].zendesk.com/admin/apps-integrations/apis/api-tokens\n" >&2
+  printf "   2. Click 'Add API token'\n" >&2
+  printf "   3. Copy your token\n\n" >&2
+  printf "Continue with initialization? (y/N): " >&2
+  read -r response
+  
+  if [[ ! "$response" =~ ^[Yy]$ ]]; then
+    printf "${YELLOW}❌ Initialization cancelled${RESET}\n\n" >&2
+    return 0
+  fi
+  
+  printf "\nEnter your Zendesk subdomain (without .zendesk.com): " >&2
+  read -r subdomain
+  
+  if [[ -z "$subdomain" ]]; then
+    printf "${RED}❌ Subdomain cannot be empty${RESET}\n\n" >&2
+    return 1
+  fi
+  
+  printf "Enter your Zendesk email address: " >&2
+  read -r email
+  
+  if [[ -z "$email" ]]; then
+    printf "${RED}❌ Email cannot be empty${RESET}\n\n" >&2
+    return 1
+  fi
+  
+  printf "Enter your Zendesk API token: " >&2
+  read -r api_token
+  
+  if [[ -z "$api_token" ]]; then
+    printf "${RED}❌ API token cannot be empty${RESET}\n\n" >&2
+    return 1
+  fi
+  
+  # Escape quotes in user input to prevent shell issues
+  subdomain="${subdomain//\"/\\\"}"
+  email="${email//\"/\\\"}"
+  api_token="${api_token//\"/\\\"}"
+  
+  # Create the config file
+  cat > "$config_file" << EOF
+# Zendesk CLI Configuration
+# Generated by zendesk-cli init on $(date)
+
+# Zendesk instance settings (required)
+ZENDESK_SUBDOMAIN="$subdomain"
+ZENDESK_EMAIL="$email"
+ZENDESK_API_TOKEN="$api_token"
+EOF
+  
+  printf "\n${GREEN}✅ Configuration file created successfully!${RESET}\n" >&2
+  printf "   📄 File: ${GREEN}$config_file${RESET}\n\n" >&2
+  printf "${BLUE}💡 You can now run:${RESET}\n" >&2
+  printf "   zendesk-cli list-tickets\n" >&2
+  printf "   zendesk-cli search \"priority:urgent\"\n" >&2
+  printf "   zendesk-cli user-info 123456\n\n" >&2
+}
+
+# ---------- version and help ----------
+command_exists() { command -v "$1" >/dev/null 2>&1; }
+
+show_version() {
+  echo "🎫 Zendesk CLI Helper"
+  echo "Version: $ZENDESK_VERSION"
+  echo ""
+  echo "A powerful command-line interface for Zendesk"
+  echo "Features: Search tickets, User management, Ticket info, Pretty output"
+  echo ""
+  echo "Usage: zendesk-cli help"
+  echo "Update: zendesk-cli --update"
+}
+
+cmd_update() {
+  echo "🔄 Checking for zendesk-cli updates..."
+  echo ""
+  
+  # Check if curl or wget is available
+  if ! command_exists "curl" && ! command_exists "wget"; then
+    printf "${RED}❌ Neither curl nor wget found. Cannot check for updates.${RESET}\n" >&2
+    return 1
+  fi
+  
+  # Check if repo user is configured
+  if [ "$ZENDESK_REPO_USER" = "YOUR_USERNAME" ]; then
+    printf "${RED}❌ GitHub repository not configured.${RESET}\n" >&2
+    printf "${BLUE}ℹ️  Please set ZENDESK_REPO_USER environment variable or update the script.${RESET}\n" >&2
+    printf "${BLUE}ℹ️  Example: export ZENDESK_REPO_USER=yourusername${RESET}\n" >&2
+    return 1
+  fi
+  
+  # Get latest version from GitHub
+  local latest_version=""
+  local github_url="https://raw.githubusercontent.com/$ZENDESK_REPO_USER/zendesk-cli/main/zendesk-cli"
+  
+  if command_exists "curl"; then
+    latest_version=$(curl -fsSL "$github_url" | grep 'ZENDESK_VERSION=' | head -1 | cut -d'"' -f2 2>/dev/null || echo "")
+  elif command_exists "wget"; then
+    latest_version=$(wget -qO- "$github_url" | grep 'ZENDESK_VERSION=' | head -1 | cut -d'"' -f2 2>/dev/null || echo "")
+  fi
+  
+  if [ -z "$latest_version" ]; then
+    printf "${RED}❌ Could not fetch latest version information${RESET}\n" >&2
+    printf "${BLUE}ℹ️  Check your internet connection and repository URL${RESET}\n" >&2
+    printf "${BLUE}ℹ️  Repository: https://github.com/$ZENDESK_REPO_USER/zendesk-cli${RESET}\n" >&2
+    return 1
+  fi
+  
+  echo "Current version: v$ZENDESK_VERSION"
+  echo "Latest version:  v$latest_version"
+  echo ""
+  
+  if [ "$ZENDESK_VERSION" = "$latest_version" ]; then
+    printf "${GREEN}✅ You are already running the latest version!${RESET}\n"
+    return 0
+  fi
+  
+  echo "🆕 A new version is available!"
+  echo ""
+  read -p "Do you want to update to v$latest_version? (y/N): " -n 1 -r
+  echo ""
+  
+  if [[ ! $REPLY =~ ^[Yy]$ ]]; then
+    printf "${YELLOW}❌ Update cancelled${RESET}\n"
+    return 0
+  fi
+  
+  echo ""
+  echo "📥 Downloading and installing latest version..."
+  
+  # Download and run installer
+  local installer_url="https://raw.githubusercontent.com/$ZENDESK_REPO_USER/zendesk-cli/main/install.sh"
+  
+  if command_exists "curl"; then
+    ZENDESK_REPO_USER="$ZENDESK_REPO_USER" curl -fsSL "$installer_url" | bash -s -- --force
+  elif command_exists "wget"; then
+    ZENDESK_REPO_USER="$ZENDESK_REPO_USER" wget -qO- "$installer_url" | bash -s -- --force
+  fi
+  
+  if [ $? -eq 0 ]; then
+    echo ""
+    printf "${GREEN}✅ Update completed successfully!${RESET}\n"
+    echo "🔄 Please restart your shell or run: source ~/.zshrc"
+  else
+    printf "${RED}❌ Update failed. Please try manual installation.${RESET}\n" >&2
+    return 1
+  fi
+}
+
+# ---------- CLI ----------
+usage(){
+  local me; me="$(basename "$0")"
+  cat <<USAGE
+🎫 Zendesk CLI Helper v$ZENDESK_VERSION
+
+Usage:
+  $me init
+  $me search <query>
+  $me list-users
+  $me list-tickets
+  $me user-info <user_id>
+  $me ticket-info <ticket_id>
+
+Global Options:
+  --help, -h        Show this help message
+  --version, -v     Show version information
+  --update          Update to latest version
+
+Config files searched (first found wins):
+  ./.zendeskrc, ~/.zendeskrc, ~/.config/zendesk-cli/.zendeskrc
+
+Environment Variables:
+  ZENDESK_FORMAT=raw|pretty   (default: pretty)
+  ZENDESK_DEBUG=1             (prints debug info like loaded config path)
+
+Examples:
+  $me init                                            # Set up configuration
+  $me search "priority:urgent"
+  $me search "status:open requester:user@example.com"
+  $me list-tickets
+  $me user-info 123456789
+  $me ticket-info 42
+
+Documentation: https://github.com/$ZENDESK_REPO_USER/zendesk-cli
+Report issues: https://github.com/$ZENDESK_REPO_USER/zendesk-cli/issues
+USAGE
+}
+
+# Check for help/version flags FIRST, before any other processing
+for arg in "$@"; do
+  case "$arg" in
+    --help|-h|help)
+      usage
+      exit 0
+      ;;
+    --version|-v)
+      show_version
+      exit 0
+      ;;
+    --update)
+      cmd_update
+      exit $?
+      ;;
+  esac
+done
+
+cmd="${1:-}"
+case "$cmd" in
+  init)                           init_config;;
+  search)           shift;        search_tickets "$@";;
+  list-users)                     list_users;;
+  list-tickets)                   list_tickets;;
+  user-info)        shift;        user_info "${1:-}";;
+  ticket-info)      shift;        ticket_info "${1:-}";;
+  ""|help|-h|--help)              usage;;
+  *) die "Unknown command: $cmd (try: $(basename "$0") help)";;
+esac
+
+# Debug note (stderr), only when ZENDESK_DEBUG=1
+if [[ -n "${CONFIG_LOADED_FROM:-}" && "${ZENDESK_DEBUG:-}" == "1" ]]; then
+  echo "Loaded config: $CONFIG_LOADED_FROM" >&2
+fi
